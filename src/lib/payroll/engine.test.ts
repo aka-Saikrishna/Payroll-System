@@ -13,6 +13,7 @@ import {
   computeSalaryAfterAbsence,
   PayrollValidationError,
   round0,
+  round10,
 } from "./engine";
 
 describe("computePresentDaysFromAbsences", () => {
@@ -453,8 +454,8 @@ describe("round0 — whole rupee, matching the Register of Wages", () => {
 
 // The whole point of whole-rupee rounding: a payslip must add up exactly, so
 // the register can be reconciled against the spreadsheet line by line.
-describe("register reconciles exactly", () => {
-  it("net salary equals total earnings minus total deductions, to the rupee", () => {
+describe("register reconciles", () => {
+  it("earnings are whole rupees; net is rounded to a payable multiple of 10", () => {
     const r = calculateEmployeePayroll({
       basicSalary: 41500,
       monthlySalary: 41500,
@@ -479,9 +480,25 @@ describe("register reconciles exactly", () => {
     // Matches the spreadsheet: ROUND(41500/31,0) = 1339 daily, x5 OT = 6695.
     expect(r.dailyRate).toBe(1339);
     expect(r.otAmount).toBe(6695);
-    expect(r.netSalary).toBe(r.totalEarnings - r.totalDeductions);
-    expect(Number.isInteger(r.netSalary)).toBe(true);
     expect(Number.isInteger(r.totalEarnings)).toBe(true);
+
+    // Net is the amount handed over, so it always ends in a zero. It is no
+    // longer exactly earnings minus deductions — that gap is deliberate and is
+    // what the register's unrounded column reports.
+    expect(r.netSalary % 10).toBe(0);
+    const exact = r.totalEarnings - r.totalDeductions;
+    expect(r.netSalary).toBe(44370);
+    expect(exact).toBe(44368);
+    expect(Math.abs(r.netSalary - exact)).toBeLessThanOrEqual(5);
+  });
+
+  it("rounds the net to the closest ten in either direction", () => {
+    expect(round10(17026.67)).toBe(17030);
+    expect(round10(8506.67)).toBe(8510);
+    expect(round10(21266.67)).toBe(21270);
+    expect(round10(14370)).toBe(14370);
+    expect(round10(3704)).toBe(3700);
+    expect(round10(0)).toBe(0);
   });
 });
 

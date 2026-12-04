@@ -29,6 +29,19 @@ export function round0(n: number): number {
   return Math.round(n);
 }
 
+/**
+ * Rounds to the nearest 10 rupees, used for Net Salary — the figure actually
+ * handed over. It always ends in a zero so the payout can be made without
+ * counting out odd rupees.
+ *
+ * Only the net is rounded this way. Everything feeding it stays in whole
+ * rupees, so the register still reconciles and the gap between this and the
+ * unrounded net is exactly what the rounding moved.
+ */
+export function round10(n: number): number {
+  return Math.round(n / 10) * 10;
+}
+
 // ------------------------------------------------------------------
 // Attendance-derived fields (per employee)
 // ------------------------------------------------------------------
@@ -359,7 +372,7 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
   const canteenCharges = round2(input.canteenCharges);
 
   const totalDeductions = round2(esi + pf + pt + advance + canteenCharges);
-  const netSalary = round0(totalEarnings - totalDeductions);
+  const netSalary = round10(totalEarnings - totalDeductions);
 
   return {
     workingDays: input.workingDays,

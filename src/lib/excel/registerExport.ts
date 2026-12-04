@@ -272,26 +272,49 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
     rowIdx++;
   }
 
-  // Closing row. Deliberately not a column of sums — the only figure wanted
-  // here is what rounding to whole rupees cost or gained over the month,
-  // placed under the unrounded column it refers to.
+  // Two closing rows: the column totals, then the rounding difference on its
+  // own line. The difference is not a sum of its column, so it cannot share a
+  // row with the totals without one being mistaken for the other.
   if (rows.length) {
-    const roundingDifference = rows.reduce((a, r) => a + (round0(r.netSalaryPaid) - r.netSalaryUnrounded), 0);
     const nameCol = cols.findIndex((c) => c.label === "Name of the Worker");
     const unroundedCol = cols.findIndex((c) => c.label === "Net Salary (Unrounded)");
+    // Day counts and the serial number are not money; summing them is noise.
+    const notMoney = new Set(["Sl. No", "Name of the Worker", "No. of days Worked", "No. of days absent"]);
 
-    const label = sheet.getCell(rowIdx, nameCol + 1);
-    label.value = "Rounding difference (rounded net - unrounded net)";
+    const totalsRow = rowIdx;
+    cols.forEach((c, i) => {
+      const cell = sheet.getCell(totalsRow, i + 1);
+      cell.border = THIN_BORDER;
+      cell.font = { bold: true, size: 9 };
+      cell.alignment = { horizontal: i === nameCol ? "left" : "center", vertical: "middle" };
+      if (i === nameCol) {
+        cell.value = "Total";
+        return;
+      }
+      if (notMoney.has(c.label)) return;
+      const sum = rows.reduce((a, r) => {
+        const v = c.get(r);
+        return a + (typeof v === "number" ? v : 0);
+      }, 0);
+      if (!sum) return;
+      cell.value = c.label === "Net Salary (Unrounded)" ? Math.round(sum * 100) / 100 : round0(sum);
+      cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : "#,##0";
+    });
+
+    const diffRow = rowIdx + 1;
+    const roundingDifference = rows.reduce((a, r) => a + (r.netSalaryPaid - r.netSalaryUnrounded), 0);
+    for (let c = 1; c <= TOTAL_COLUMNS; c++) sheet.getCell(diffRow, c).border = THIN_BORDER;
+
+    const label = sheet.getCell(diffRow, nameCol + 1);
+    label.value = "Rounding difference (net paid - unrounded)";
     label.font = { bold: true, size: 9 };
     label.alignment = { horizontal: "left", vertical: "middle" };
 
-    const value = sheet.getCell(rowIdx, unroundedCol + 1);
+    const value = sheet.getCell(diffRow, unroundedCol + 1);
     value.value = Math.round(roundingDifference * 100) / 100;
     value.numFmt = "#,##0.00";
     value.font = { bold: true, size: 9 };
     value.alignment = { horizontal: "center", vertical: "middle" };
-
-    for (let c = 1; c <= TOTAL_COLUMNS; c++) sheet.getCell(rowIdx, c).border = THIN_BORDER;
   }
 
   const buffer = await workbook.xlsx.writeBuffer();

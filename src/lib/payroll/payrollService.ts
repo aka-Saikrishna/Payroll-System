@@ -8,6 +8,7 @@ import {
   computeOvertimeAmount,
   computeProratedOtherAmount,
   round0,
+  round10,
 } from "./engine";
 import { writeAuditLog } from "@/lib/audit";
 import { ApiError } from "@/lib/api-helpers";
@@ -382,7 +383,7 @@ export async function updatePayrollExtras(
   const totalDeductions = round2(
     toNum(record.esi) + toNum(record.pf) + toNum(record.pt) + toNum(record.advance) + extras.canteenCharges
   );
-  const netSalary = round0(totalEarnings - totalDeductions);
+  const netSalary = round10(totalEarnings - totalDeductions);
   const { cashAmount, chequeAmount } = computePaymentSplit(netSalary, toNum(record.chequeAmount));
 
   const updated = await prisma.payrollRecord.update({

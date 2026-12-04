@@ -53,6 +53,10 @@ function r2(n: number) {
 
 // Whole rupees — must mirror round0() in the payroll engine, otherwise the
 // optimistic cell update would show a different figure than the server saves.
+function r10(n: number) {
+  return Math.round(n / 10) * 10;
+}
+
 function r0(n: number) {
   return Math.round(n);
 }
@@ -190,7 +194,7 @@ function SalarySheetRow({
         : vals.otherAmount;
       const totalEarnings = r0(Number(record.salaryAfterAbsence) + bonus + otAmount + proratedOther);
       const totalDeductions = r2(Number(record.pf) + Number(record.esi) + Number(record.pt) + Number(record.advance) + vals.canteenCharges);
-      const netSalary = r0(totalEarnings - totalDeductions);
+      const netSalary = r10(totalEarnings - totalDeductions);
       const cheque = r2(Math.min(Math.max(Number(record.chequeAmount), 0), Math.max(netSalary, 0)));
       patchRecord({ otDays: String(vals.otDays), otAmount: String(otAmount), otherAmount: String(vals.otherAmount), canteenCharges: String(vals.canteenCharges), totalEarnings: String(totalEarnings), totalDeductions: String(totalDeductions), netSalary: String(netSalary), cashAmount: String(r2(netSalary - cheque)), chequeAmount: String(cheque) });
       return { prev };
@@ -206,7 +210,7 @@ function SalarySheetRow({
       await queryClient.cancelQueries({ queryKey: recordsQueryKey });
       const prev = queryClient.getQueryData(recordsQueryKey);
       const totalDeductions = r2(Number(record.pf) + Number(record.esi) + Number(record.pt) + amount + Number(record.canteenCharges));
-      const netSalary = r0(Number(record.totalEarnings) - totalDeductions);
+      const netSalary = r10(Number(record.totalEarnings) - totalDeductions);
       const cheque = r2(Math.min(Math.max(Number(record.chequeAmount), 0), Math.max(netSalary, 0)));
       patchRecord({ advance: String(amount), totalDeductions: String(totalDeductions), netSalary: String(netSalary), cashAmount: String(r2(netSalary - cheque)), chequeAmount: String(cheque) });
       return { prev };
