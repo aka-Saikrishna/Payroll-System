@@ -85,7 +85,8 @@ async function computeAttendanceCounts(employeeId: string, monthStart: Date, mon
     where: { employeeId, attendanceDate: { gte: monthStart, lte: monthEnd } },
   });
   const actualAbsentDays = records.filter((r) => r.status === "ABSENT").length;
-  return { actualAbsentDays };
+  // A month with no rows at all is not the same as a month with no absences.
+  return { actualAbsentDays, attendanceRecorded: records.length > 0 };
 }
 
 async function computeAdvanceAmount(employeeId: string, payrollPeriodId: string, monthStart: Date, monthEnd: Date) {
@@ -131,7 +132,12 @@ export async function generatePayrollForPeriod(payrollPeriodId: string, userId: 
   ]);
 
   const attendanceByEmployee = new Map<string, number>();
+  // Employees with any row at all this month. Distinct from having zero
+  // absences: a month nobody keyed also has zero absences, and must not read
+  // as perfect attendance for bonus purposes.
+  const attendanceRecordedFor = new Set<string>();
   for (const rec of allAttendance) {
+    attendanceRecordedFor.add(rec.employeeId);
     if (rec.status === "ABSENT") {
       attendanceByEmployee.set(rec.employeeId, (attendanceByEmployee.get(rec.employeeId) ?? 0) + 1);
     }
@@ -169,6 +175,7 @@ export async function generatePayrollForPeriod(payrollPeriodId: string, userId: 
       esiApplicable: employee.salaryConfig.esiApplicable,
       ptApplicable: employee.salaryConfig.ptApplicable,
       bonusApplicable: employee.salaryConfig.bonusApplicable,
+      attendanceRecorded: attendanceRecordedFor.has(employee.id),
       bonusRule: period.bonusEnabled ? ruleSet.bonusRule : null,
       pfRule: ruleSet.pfRule,
       esiRule: ruleSet.esiRule,
@@ -261,7 +268,7 @@ export async function recalculateSingleEmployeePayroll(payrollPeriodId: string, 
   const monthStart = new Date(Date.UTC(period.year, period.month - 1, 1));
   const monthEnd = new Date(Date.UTC(period.year, period.month, 0));
 
-  const [ruleSet, { actualAbsentDays }, advanceAmount, existing] = await Promise.all([
+  const [ruleSet, { actualAbsentDays, attendanceRecorded }, advanceAmount, existing] = await Promise.all([
     loadRuleSet(monthEnd),
     computeAttendanceCounts(employeeId, monthStart, monthEnd),
     computeAdvanceAmount(employeeId, payrollPeriodId, monthStart, monthEnd),
@@ -286,6 +293,7 @@ export async function recalculateSingleEmployeePayroll(payrollPeriodId: string, 
     esiApplicable: employee.salaryConfig.esiApplicable,
     ptApplicable: employee.salaryConfig.ptApplicable,
     bonusApplicable: employee.salaryConfig.bonusApplicable,
+    attendanceRecorded,
     bonusRule: period.bonusEnabled ? ruleSet.bonusRule : null,
     pfRule: ruleSet.pfRule,
     esiRule: ruleSet.esiRule,
@@ -488,7 +496,9 @@ export async function toggleBonusForPeriod(
     loadRuleSet(monthEnd),
   ]);
   const attendanceByEmployee = new Map<string, number>();
+  const attendanceRecordedFor = new Set<string>();
   for (const row of attendance) {
+    attendanceRecordedFor.add(row.employeeId);
     if (row.status === "ABSENT") {
       attendanceByEmployee.set(row.employeeId, (attendanceByEmployee.get(row.employeeId) ?? 0) + 1);
     }
@@ -524,6 +534,7 @@ export async function toggleBonusForPeriod(
       esiApplicable: salaryConfig.esiApplicable,
       ptApplicable: salaryConfig.ptApplicable,
       bonusApplicable: salaryConfig.bonusApplicable,
+      attendanceRecorded: attendanceRecordedFor.has(record.employeeId),
       bonusRule: enabled ? ruleSet.bonusRule : null,
       pfRule: ruleSet.pfRule,
       esiRule: ruleSet.esiRule,

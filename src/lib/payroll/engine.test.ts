@@ -108,46 +108,52 @@ describe("computeSalaryAfterAbsence", () => {
 });
 
 describe("full attendance bonus eligibility", () => {
+  /** A fully-present month with attendance actually entered. */
+  const present = (workingDays: number) => ({
+    workingDays,
+    presentDays: workingDays,
+    actualAbsentDays: 0,
+    paidLeaveUsed: 0,
+    attendanceRecorded: true,
+  });
+
   it("present every working day (31 of 31) -> eligible", () => {
-    expect(computeBonusEligibility(31, 31, 0)).toBe(true);
-  });
-
-  it("1 absence (even if paid-leave covered) -> NOT eligible", () => {
-    expect(computeBonusEligibility(31, 30, 1)).toBe(false);
-  });
-
-  it("does not qualify when there are no recorded present days", () => {
-    expect(computeBonusEligibility(31, 0, 0)).toBe(false);
-  });
-
-  it("does not qualify when present days are fewer than working days", () => {
-    expect(computeBonusEligibility(31, 28, 0)).toBe(false);
-  });
-
-  // The flip side, and the one that matters: any absence loses it.
-  it("a single absence loses the bonus", () => {
-    expect(computeBonusEligibility(31, 30, 1)).toBe(false);
-  });
-
-  it("zero working days -> NOT eligible", () => {
-    expect(computeBonusEligibility(0, 0, 0)).toBe(false);
+    expect(computeBonusEligibility(present(31))).toBe(true);
   });
 
   it("present every day of a 30-day month -> eligible", () => {
-    expect(computeBonusEligibility(30, 30, 0)).toBe(true);
+    expect(computeBonusEligibility(present(30))).toBe(true);
+  });
+
+  it("a single absence loses the bonus", () => {
+    expect(computeBonusEligibility({ ...present(31), presentDays: 30, actualAbsentDays: 1 })).toBe(false);
   });
 
   it("requires all 30 displayed working days, not a reduced weekday/holiday count", () => {
-    expect(computeBonusEligibility(30, 30, 0)).toBe(true);
-    expect(computeBonusEligibility(30, 26, 0)).toBe(false);
+    expect(computeBonusEligibility({ ...present(30), presentDays: 26 })).toBe(false);
   });
 
-  // Paid leave protects salary but does not count as a present day or qualify
-  // for the bonus.
+  it("zero working days -> NOT eligible", () => {
+    expect(computeBonusEligibility({ ...present(0) })).toBe(false);
+  });
+
+  // Paid leave protects salary but never earns the bonus.
   it("paid leave used disqualifies the bonus", () => {
-    const workingDays = 30;
-    expect(computeBonusEligibility(workingDays, 29, 1, 1)).toBe(false);
-    expect(computeBonusEligibility(workingDays, 30, 0, 1)).toBe(false);
+    expect(
+      computeBonusEligibility({ ...present(30), presentDays: 29, actualAbsentDays: 1, paidLeaveUsed: 1 })
+    ).toBe(false);
+    expect(computeBonusEligibility({ ...present(30), paidLeaveUsed: 1 })).toBe(false);
+  });
+
+  // The one that was actually paying out wrongly. presentDays is derived as
+  // workingDays - absences, so an employee nobody keyed looks perfectly
+  // present. Every bonus paid in Nov 2026 was of exactly this shape.
+  it("a month with no attendance entered earns nothing, however present it looks", () => {
+    expect(computeBonusEligibility({ ...present(30), attendanceRecorded: false })).toBe(false);
+  });
+
+  it("the same employee qualifies once their attendance is entered", () => {
+    expect(computeBonusEligibility({ ...present(30), attendanceRecorded: true })).toBe(true);
   });
 
   // The month is the switch: callers pass null when the monthly toggle is off.
@@ -190,6 +196,7 @@ describe("full attendance bonus eligibility", () => {
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: false,
+      attendanceRecorded: true,
       bonusRule: { enabled: true, amount: 200 },
       pfRule: null,
       esiRule: null,
@@ -216,6 +223,7 @@ describe("full attendance bonus eligibility", () => {
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: { enabled: true, amount: 200 },
       pfRule: null,
       esiRule: null,
@@ -242,6 +250,7 @@ describe("full attendance bonus eligibility", () => {
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: { enabled: true, amount: 200 },
       pfRule: null,
       esiRule: null,
@@ -330,6 +339,7 @@ describe("PT slab resolution", () => {
       esiApplicable: false,
       ptApplicable: true,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule: null,
       esiRule: null,
@@ -355,6 +365,7 @@ describe("PT slab resolution", () => {
       esiApplicable: false,
       ptApplicable: true,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule: null,
       esiRule: null,
@@ -386,6 +397,7 @@ describe("PF and ESI wage bases — PF prorated on Basic Salary, ESI on Salary A
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule,
       esiRule: null,
@@ -411,6 +423,7 @@ describe("PF and ESI wage bases — PF prorated on Basic Salary, ESI on Salary A
       esiApplicable: true,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule,
       pfRule: null,
       esiRule,
@@ -457,6 +470,7 @@ describe("register reconciles exactly", () => {
       esiApplicable: false,
       ptApplicable: true,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule: null,
       esiRule: null,
@@ -528,6 +542,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiApplicable: false,
       ptApplicable: true,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule,
       pfRule,
       esiRule,
@@ -558,6 +573,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiApplicable: false,
       ptApplicable: true,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule,
       pfRule,
       esiRule,
@@ -585,6 +601,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule,
       pfRule,
       esiRule,
@@ -611,6 +628,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule: null,
       esiRule: null,
@@ -636,6 +654,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule: null,
       esiRule: null,
@@ -665,6 +684,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiApplicable: false,
       ptApplicable: false,
       bonusApplicable: true,
+      attendanceRecorded: true,
       bonusRule: null,
       pfRule: null,
       esiRule: null,
@@ -691,6 +711,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
         esiApplicable: false,
         ptApplicable: false,
         bonusApplicable: true,
+        attendanceRecorded: true,
           bonusRule: null,
         pfRule: null,
         esiRule: null,

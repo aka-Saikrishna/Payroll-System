@@ -121,13 +121,29 @@ export interface BonusRuleConfig {
  * In this system, `workingDays` is the month's displayed day count (for
  * example, 30 in a 30-day month), so attendance must meet that exact count.
  */
-export function computeBonusEligibility(
-  workingDays: number,
-  presentDays: number,
-  actualAbsentDays: number,
-  paidLeaveUsed = 0
-): boolean {
+export interface BonusEligibilityInput {
+  workingDays: number;
+  presentDays: number;
+  actualAbsentDays: number;
+  /** A forgiven absence is still an absence as far as the bonus is concerned. */
+  paidLeaveUsed: number;
+  /**
+   * Whether attendance was actually entered for this employee this month.
+   *
+   * Required because presentDays is derived as workingDays - absences, so an
+   * employee nobody keyed reads as perfectly present and would collect the
+   * bonus for a month with no attendance at all. Presence has to be recorded
+   * to be rewarded.
+   */
+  attendanceRecorded: boolean;
+}
+
+/** An object rather than five positional arguments: four of these are
+ *  interchangeable numbers and a transposed pair would silently misprice. */
+export function computeBonusEligibility(input: BonusEligibilityInput): boolean {
+  const { workingDays, presentDays, actualAbsentDays, paidLeaveUsed, attendanceRecorded } = input;
   if (workingDays <= 0) return false;
+  if (!attendanceRecorded) return false;
   return presentDays === workingDays && actualAbsentDays === 0 && paidLeaveUsed === 0;
 }
 
@@ -258,6 +274,8 @@ export interface EmployeePayrollInput {
   esiApplicable: boolean;
   ptApplicable: boolean;
   bonusApplicable: boolean;
+  /** Whether any attendance was entered for this employee this month. */
+  attendanceRecorded: boolean;
   bonusRule: BonusRuleConfig | null;
   pfRule: PfRuleConfig | null;
   esiRule: EsiRuleConfig | null;
@@ -312,12 +330,13 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
     deductibleAbsentDays
   );
 
-  const bonusEligible = computeBonusEligibility(
-    input.workingDays,
-    input.presentDays,
-    input.actualAbsentDays,
-    paidLeaveUsed
-  );
+  const bonusEligible = computeBonusEligibility({
+    workingDays: input.workingDays,
+    presentDays: input.presentDays,
+    actualAbsentDays: input.actualAbsentDays,
+    paidLeaveUsed,
+    attendanceRecorded: input.attendanceRecorded,
+  });
   const bonus = computeBonus(input.bonusRule, input.bonusApplicable, bonusEligible);
 
   const dailyRate = computeDailyRate(input.monthlySalary, input.workingDays);
