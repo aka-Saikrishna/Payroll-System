@@ -124,6 +124,7 @@ function SalarySheetRow({
   onToggle,
   isFinalized,
   bonusEnabled,
+  showCanteen,
   onChanged,
   linkPrefix,
   recordsQueryKey,
@@ -139,6 +140,7 @@ function SalarySheetRow({
   linkPrefix: string;
   recordsQueryKey: unknown[];
   bonusEnabled: boolean;
+  showCanteen: boolean;
 }) {
   const queryClient = useQueryClient();
   const [rowError, setRowError] = useState<string | null>(null);
@@ -317,13 +319,15 @@ function SalarySheetRow({
       <td>
         <ReadCell value={formatCurrencyINR(record.advance)} />
       </td>
-      <td>
-        <EditableAmount
-          value={Number(record.canteenCharges)}
-          disabled={disabled}
-          onCommit={(n) => mutExtras.mutate({ canteenCharges: n, otDays: Number(record.otDays), otherAmount: Number(record.otherAmount) })}
-        />
-      </td>
+      {showCanteen && (
+        <td>
+          <EditableAmount
+            value={Number(record.canteenCharges)}
+            disabled={disabled}
+            onCommit={(n) => mutExtras.mutate({ canteenCharges: n, otDays: Number(record.otDays), otherAmount: Number(record.otherAmount) })}
+          />
+        </td>
+      )}
       <td>
         <ReadCell value={formatCurrencyINR(record.totalDeductions)} emphasis />
       </td>
@@ -503,6 +507,9 @@ export default function SalarySheetsPage() {
     }
   }
 
+  // VPFL does not operate a canteen — it has never recorded a charge — so the
+  // column is dropped there rather than shown as a column of zeroes.
+  const showCanteen = company.code !== "VPFL";
   const bonusEnabled = periodData?.bonusEnabled ?? false;
 
   // Resolve the effective-dated amount so the label can explain when the
@@ -791,7 +798,7 @@ export default function SalarySheetsPage() {
                 <th colSpan={5} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
                   Earned Salary
                 </th>
-                <th colSpan={6} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
+                <th colSpan={showCanteen ? 6 : 5} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
                   Deductions
                 </th>
                 <th rowSpan={2} className="sticky top-0 z-[8] border-l border-navy-200 !bg-white">
@@ -826,7 +833,7 @@ export default function SalarySheetsPage() {
                 <th className="sticky top-[33px] z-[8] !bg-white">ESI</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">PT</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">Advance</th>
-                <th className="sticky top-[33px] z-[8] !bg-white">Canteen</th>
+                {showCanteen && <th className="sticky top-[33px] z-[8] !bg-white">Canteen</th>}
                 <th className="sticky top-[33px] z-[8] !bg-white">Total</th>
                 <th className="sticky top-[33px] z-[8] border-l border-navy-200 !bg-white">Net Cash</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">Cheque Amount</th>
@@ -844,6 +851,7 @@ export default function SalarySheetsPage() {
                   onToggle={() => toggleSelected(r.employee.id)}
                   isFinalized={isFinalized}
                   bonusEnabled={bonusEnabled}
+                  showCanteen={showCanteen}
                   onChanged={refreshAll}
                   linkPrefix={company.prefix}
                   recordsQueryKey={recordsQueryKey}
@@ -874,7 +882,7 @@ export default function SalarySheetsPage() {
                 <td>{formatCurrencyINR(totals.esi)}</td>
                 <td>{formatCurrencyINR(totals.pt)}</td>
                 <td>{formatCurrencyINR(totals.advance)}</td>
-                <td>{formatCurrencyINR(totals.canteen)}</td>
+                {showCanteen && <td>{formatCurrencyINR(totals.canteen)}</td>}
                 <td>{formatCurrencyINR(totals.deductions)}</td>
                 {/* Net + Payment */}
                 <td>{formatCurrencyINR(totals.net)}</td>

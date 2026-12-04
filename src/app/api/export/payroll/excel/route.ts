@@ -80,6 +80,8 @@ export async function GET(request: NextRequest) {
         statutoryRef: settings?.statutoryRef || "Vide rule 6 A of A.P. PAYMENT OF Wages Rules, 1937",
         year: period.year,
         month: period.month,
+        // VPFL runs no canteen; VPPL keeps the column even in a nil month.
+        showCanteen: company !== "VPFL",
       },
       rows
     );

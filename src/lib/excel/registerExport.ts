@@ -32,6 +32,10 @@ export interface RegisterHeader {
   statutoryRef: string;
   year: number;
   month: number;
+  /** VPFL runs no canteen, so its register omits the column entirely. VPPL
+   *  keeps it even in a month with no charges, so a nil month reads as nil
+   *  rather than as a missing column. */
+  showCanteen: boolean;
 }
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -67,7 +71,7 @@ interface Group {
  * when the period actually has data for it — so a company that never pays a
  * bonus never sees the column, and one that does gets it automatically.
  */
-function buildGroups(rows: RegisterRow[]): Group[] {
+function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
   const any = (pick: (r: RegisterRow) => number) => rows.some((r) => pick(r) !== 0);
   const hasOt = any((r) => r.otAmount);
   const hasOther = any((r) => r.otherAmount);
@@ -77,7 +81,9 @@ function buildGroups(rows: RegisterRow[]): Group[] {
     { label: "ESI Contribution", width: 12, get: (r) => orBlank(r.esi) },
     { label: "Professional Tax", width: 12, get: (r) => orBlank(r.pt) },
     { label: "Advance", width: 10, get: (r) => orBlank(r.advance) },
-    { label: "Canteen Charges", width: 12, get: (r) => orBlank(r.canteenCharges) },
+    ...(showCanteen
+      ? [{ label: "Canteen Charges", width: 12, get: (r: RegisterRow) => orBlank(r.canteenCharges) }]
+      : []),
     { label: "Total", width: 11, get: (r) => round0(r.totalDeductions) },
   ];
 
@@ -144,7 +150,7 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
     pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
 
-  const groups = buildGroups(rows);
+  const groups = buildGroups(rows, header.showCanteen);
   const cols = groups.flatMap((g) => g.subs);
   const TOTAL_COLUMNS = cols.length;
   sheet.columns = cols.map((c) => ({ width: c.width }));
