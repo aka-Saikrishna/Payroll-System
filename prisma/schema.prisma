@@ -108,6 +108,10 @@ model Employee {
   designation   String?
   joiningDate   DateTime?      @db.Date
   status        EmployeeStatus @default(ACTIVE)
+  // Position on the salary sheet, set by dragging rows. Ties fall back to
+  // employeeCode, which is the order everyone had before this existed, so a
+  // company whose rows were never dragged is unaffected.
+  displayOrder  Int            @default(0)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 

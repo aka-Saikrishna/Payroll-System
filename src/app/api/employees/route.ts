@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
       prisma.employee.findMany({
         where,
         include: { salaryConfig: true },
-        orderBy: { employeeCode: "asc" },
+        orderBy: [{ displayOrder: "asc" }, { employeeCode: "asc" }],
         skip,
         take,
       }),

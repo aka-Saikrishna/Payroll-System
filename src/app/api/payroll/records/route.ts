@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
     const records = await prisma.payrollRecord.findMany({
       where,
       include: { employee: { select: { id: true, employeeCode: true, name: true, department: true, company: true } } },
-      orderBy: { employee: { employeeCode: "asc" } },
+      orderBy: [{ employee: { displayOrder: "asc" } }, { employee: { employeeCode: "asc" } }],
     });
 
     return NextResponse.json({ records });

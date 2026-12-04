@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
           ...(employeeIds ? { employeeId: { in: employeeIds } } : {}),
         },
         include: { employee: true },
-        orderBy: { employee: { employeeCode: "asc" } },
+        orderBy: [{ employee: { displayOrder: "asc" } }, { employee: { employeeCode: "asc" } }],
       }),
       prisma.companySettings.findFirst(),
     ]);

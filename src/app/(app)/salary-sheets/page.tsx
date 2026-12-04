@@ -125,6 +125,7 @@ function SalarySheetRow({
   isFinalized,
   bonusEnabled,
   showCanteen,
+  reorder,
   onChanged,
   linkPrefix,
   recordsQueryKey,
@@ -141,6 +142,15 @@ function SalarySheetRow({
   recordsQueryKey: unknown[];
   bonusEnabled: boolean;
   showCanteen: boolean;
+  /** Present only while reorder mode is on. */
+  reorder?: {
+    isDragging: boolean;
+    isDropTarget: boolean;
+    onDragStart: (index: number) => void;
+    onDragOver: (index: number) => void;
+    onDrop: () => void;
+    onDragEnd: () => void;
+  };
 }) {
   const queryClient = useQueryClient();
   const [rowError, setRowError] = useState<string | null>(null);
@@ -223,10 +233,24 @@ function SalarySheetRow({
   const stickyBg = selected ? "!bg-navy-100" : "!bg-white";
 
   return (
-    <tr className={selected ? "bg-navy-100" : undefined}>
+    <tr
+      className={`${selected ? "bg-navy-100" : ""} ${reorder ? "cursor-move" : ""} ${
+        reorder?.isDragging ? "opacity-40" : ""
+      } ${reorder?.isDropTarget ? "border-t-2 border-navy-800" : ""}`}
+      draggable={!!reorder}
+      onDragStart={reorder ? () => reorder.onDragStart(index) : undefined}
+      onDragOver={reorder ? (e) => { e.preventDefault(); reorder.onDragOver(index); } : undefined}
+      onDrop={reorder ? (e) => { e.preventDefault(); reorder.onDrop(); } : undefined}
+      onDragEnd={reorder ? () => reorder.onDragEnd() : undefined}
+    >
       <td className={`sticky left-0 z-[5] w-10 min-w-[40px] max-w-[40px] ${stickyBg}`}>
-        <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${record.employee.name}`} />
+        {reorder ? (
+          <span className="text-navy-400 select-none" title="Drag to reorder">⠿</span>
+        ) : (
+          <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${record.employee.name}`} />
+        )}
       </td>
+      {/* Serial number is positional, so it renumbers as rows move. */}
       <td className={`sticky left-10 z-[5] w-14 min-w-[56px] max-w-[56px] ${stickyBg}`}>{index + 1}</td>
       <td
         className={`sticky left-[96px] z-[5] w-[220px] min-w-[220px] max-w-[220px] truncate font-medium text-navy-900 whitespace-nowrap border-r border-navy-200 ${stickyBg}`}
@@ -510,6 +534,47 @@ export default function SalarySheetsPage() {
   // VPFL does not operate a canteen — it has never recorded a charge — so the
   // column is dropped there rather than shown as a column of zeroes.
   const showCanteen = company.code !== "VPFL";
+
+  // Row reordering. `draftOrder` holds the employee ids being arranged; it is
+  // null when not reordering, so the sheet renders the server's order.
+  const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+
+  /**
+   * Rebuilt from the ids actually on screen rather than from draftOrder,
+   * since the drag indices are positions in the rendered list and the two can
+   * differ if a record arrived after reordering began.
+   */
+  function moveRow(renderedIds: string[], from: number, to: number) {
+    if (from === to || from < 0 || to < 0 || from >= renderedIds.length || to >= renderedIds.length) return;
+    const next = [...renderedIds];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setDraftOrder(next);
+  }
+
+  async function handleSaveOrder(orderedIds: string[]) {
+    setSavingOrder(true);
+    setActionError(null);
+    try {
+      const res = await fetch("/api/employees/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderedIds, company: company.code }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionError(data.error || "Unable to save the new order");
+        return;
+      }
+      setDraftOrder(null);
+      refreshAll();
+    } finally {
+      setSavingOrder(false);
+    }
+  }
   const bonusEnabled = periodData?.bonusEnabled ?? false;
 
   // Resolve the effective-dated amount so the label can explain when the
@@ -562,7 +627,18 @@ export default function SalarySheetsPage() {
     }
   }
 
-  const records: PayrollRecordRow[] = recordsData?.records || [];
+  const serverRecords: PayrollRecordRow[] = recordsData?.records || [];
+  // While reordering, render the draft arrangement. Anything the draft does
+  // not know about (a record that appeared since) is appended rather than
+  // dropped.
+  const records: PayrollRecordRow[] = draftOrder
+    ? [
+        ...draftOrder
+          .map((id) => serverRecords.find((r) => r.employee.id === id))
+          .filter((r): r is PayrollRecordRow => !!r),
+        ...serverRecords.filter((r) => !draftOrder.includes(r.employee.id)),
+      ]
+    : serverRecords;
   const isFinalized = periodData?.status === "FINALIZED";
   const attendanceNeedsRecalculationCount = records.filter(
     (record) => Number(record.presentDays) + Number(record.actualAbsentDays) === 0
@@ -657,6 +733,32 @@ export default function SalarySheetsPage() {
               <DownloadIcon /> Export Excel{someSelected ? ` (${selectedIds.size})` : ""}
             </a>
           )}
+          {records.length > 0 &&
+            (draftOrder ? (
+              <>
+                <button
+                  className="btn-secondary"
+                  onClick={() => setDraftOrder(null)}
+                  disabled={savingOrder}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="btn-primary"
+                  onClick={() => handleSaveOrder(records.map((r) => r.employee.id))}
+                  disabled={savingOrder}
+                >
+                  {savingOrder ? "Saving..." : "Save Order"}
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn-secondary"
+                onClick={() => setDraftOrder(serverRecords.map((r) => r.employee.id))}
+              >
+                Reorder Rows
+              </button>
+            ))}
           {periodId && (
             <Link
               href={`/print/salary-sheet?periodId=${periodId}${companyQuery}${employeeIdsQuery}`}
@@ -852,6 +954,27 @@ export default function SalarySheetsPage() {
                   isFinalized={isFinalized}
                   bonusEnabled={bonusEnabled}
                   showCanteen={showCanteen}
+                  reorder={
+                    draftOrder
+                      ? {
+                          isDragging: dragFrom === idx,
+                          isDropTarget: dragOver === idx && dragFrom !== idx,
+                          onDragStart: setDragFrom,
+                          onDragOver: setDragOver,
+                          onDrop: () => {
+                            if (dragFrom !== null && dragOver !== null) {
+                              moveRow(records.map((r) => r.employee.id), dragFrom, dragOver);
+                            }
+                            setDragFrom(null);
+                            setDragOver(null);
+                          },
+                          onDragEnd: () => {
+                            setDragFrom(null);
+                            setDragOver(null);
+                          },
+                        }
+                      : undefined
+                  }
                   onChanged={refreshAll}
                   linkPrefix={company.prefix}
                   recordsQueryKey={recordsQueryKey}
