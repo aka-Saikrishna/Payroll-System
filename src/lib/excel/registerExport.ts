@@ -22,6 +22,12 @@ export interface RegisterRow {
   otherAmount: number;
   bonus: number;
   netSalaryPaid: number;
+  /**
+   * Net salary before the whole-rupee rounding that netSalaryPaid carries,
+   * so the register shows what the arithmetic produced alongside what is
+   * actually paid.
+   */
+  netSalaryUnrounded: number;
   dateOfPayment: string;
 }
 
@@ -132,6 +138,16 @@ function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
 
   groups.push(
     { label: "Net Salary Paid", subs: [{ label: "Net Salary Paid", width: 14, get: (r) => round0(r.netSalaryPaid) }] },
+    {
+      label: "Net Salary (Unrounded)",
+      subs: [
+        {
+          label: "Net Salary (Unrounded)",
+          width: 16,
+          get: (r) => Math.round(r.netSalaryUnrounded * 100) / 100,
+        },
+      ],
+    },
     { label: "Signature", subs: [{ label: "Signature", width: 12, get: () => "" }] },
     { label: "Date of Payment", subs: [{ label: "Date of Payment", width: 13, get: (r) => r.dateOfPayment }] },
     { label: "Remarks", subs: [{ label: "Remarks", width: 14, get: () => "" }] }
@@ -248,9 +264,34 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
       cell.border = THIN_BORDER;
       cell.font = { size: 9 };
       cell.alignment = { horizontal: c.label === "Name of the Worker" ? "left" : "center", vertical: "middle" };
-      if (typeof v === "number") cell.numFmt = "#,##0";
+      if (typeof v === "number") {
+        // The unrounded column is the only one carrying paise.
+        cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : "#,##0";
+      }
     });
     rowIdx++;
+  }
+
+  // Closing row. Deliberately not a column of sums — the only figure wanted
+  // here is what rounding to whole rupees cost or gained over the month,
+  // placed under the unrounded column it refers to.
+  if (rows.length) {
+    const roundingDifference = rows.reduce((a, r) => a + (round0(r.netSalaryPaid) - r.netSalaryUnrounded), 0);
+    const nameCol = cols.findIndex((c) => c.label === "Name of the Worker");
+    const unroundedCol = cols.findIndex((c) => c.label === "Net Salary (Unrounded)");
+
+    const label = sheet.getCell(rowIdx, nameCol + 1);
+    label.value = "Rounding difference (rounded net - unrounded net)";
+    label.font = { bold: true, size: 9 };
+    label.alignment = { horizontal: "left", vertical: "middle" };
+
+    const value = sheet.getCell(rowIdx, unroundedCol + 1);
+    value.value = Math.round(roundingDifference * 100) / 100;
+    value.numFmt = "#,##0.00";
+    value.font = { bold: true, size: 9 };
+    value.alignment = { horizontal: "center", vertical: "middle" };
+
+    for (let c = 1; c <= TOTAL_COLUMNS; c++) sheet.getCell(rowIdx, c).border = THIN_BORDER;
   }
 
   const buffer = await workbook.xlsx.writeBuffer();

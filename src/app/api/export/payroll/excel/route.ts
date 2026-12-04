@@ -64,6 +64,15 @@ export async function GET(request: NextRequest) {
       otherAmount: computeProratedOtherAmount(Number(r.otherAmount), r.workingDays, r.payableDays),
       bonus: Number(r.bonus),
       netSalaryPaid: Number(r.netSalary),
+      // Rebuilt from the components rather than read back from netSalary,
+      // which the engine has already rounded twice — once on total earnings
+      // and again on the net.
+      netSalaryUnrounded:
+        Number(r.salaryAfterAbsence) +
+        Number(r.bonus) +
+        Number(r.otAmount) +
+        computeProratedOtherAmount(Number(r.otherAmount), r.workingDays, r.payableDays) -
+        Number(r.totalDeductions),
       dateOfPayment: r.status === "FINALIZED" ? formatDate(r.updatedAt) : "",
     }));
 
