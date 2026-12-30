@@ -5,15 +5,14 @@ import { buildRegisterOfWagesWorkbook, RegisterRow } from "./registerExport";
 const row: RegisterRow = {
   slNo: 1, employeeCode: "E1", name: "WORKER A", basicSalary: 150000, hra: 0, conveyance: 0, totalPay: 150000,
   daysWorked: 30, daysAbsent: 0, totalGrossSalary: 150000, pf: 0, esi: 0, pt: 200, advance: 0, canteenCharges: 0,
-  totalDeductions: 200, otAmount: 0, otherAmount: 0, bonus: 0, netSalaryPaid: 149800, netSalaryUnrounded: 149800,
+  totalDeductions: 200, otAmount: 0, otherAmount: 0, bonus: 0, netSalaryPaid: 149800,
   dateOfPayment: "10.12.2026",
 };
 
-async function build(rows: RegisterRow[], matchPrintedRegister: boolean) {
+async function build(rows: RegisterRow[], showCanteen = true) {
   const buffer = await buildRegisterOfWagesWorkbook(
     {
-      companyName: "X", address: "", managerName: "", statutoryRef: "", year: 2026, month: 11,
-      showCanteen: matchPrintedRegister, matchPrintedRegister,
+      companyName: "X", address: "", managerName: "", statutoryRef: "", year: 2026, month: 11, showCanteen,
     },
     rows
   );
@@ -32,22 +31,19 @@ const PRINTED = [
 ];
 
 describe("Register of Wages export", () => {
-  it("VPPL has exactly the printed register's columns, even in a month with no OT or other amount", async () => {
-    const { sheet, headings } = await build([row], true);
+  it("has exactly the printed register's columns, even in a month with no OT or other amount", async () => {
+    const { sheet, headings } = await build([row]);
     expect(headings).toEqual(PRINTED);
     expect(sheet.rowCount).toBe(8); // ends at the last worker: no totals rows
   });
 
-  it("VPPL adds the bonus column when a bonus was paid, so the row still adds up to its net", async () => {
-    const { headings } = await build([{ ...row, bonus: 200 }], true);
-    expect(headings.filter((h) => !PRINTED.includes(h))).toEqual(["Attendance Bonus"]);
+  it("leaves out only Canteen Charges for a company with no canteen", async () => {
+    const { headings } = await build([row], false);
+    expect(headings).toEqual(PRINTED.filter((h) => h !== "Canteen Charges"));
   });
 
-  it("VPFL keeps its own layout", async () => {
-    const { sheet, headings } = await build([row], false);
-    expect(headings).toContain("Attendance Bonus");
-    expect(headings).toContain("Net Salary (Unrounded)");
-    expect(headings).not.toContain("Canteen Charges");
-    expect(sheet.rowCount).toBe(10);
+  it("adds the bonus column when a bonus was paid, so the row still adds up to its net", async () => {
+    const { headings } = await build([{ ...row, bonus: 200 }]);
+    expect(headings.filter((h) => !PRINTED.includes(h))).toEqual(["Attendance Bonus"]);
   });
 });

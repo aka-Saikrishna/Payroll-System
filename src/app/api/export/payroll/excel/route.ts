@@ -69,15 +69,6 @@ export async function GET(request: NextRequest) {
       otherAmount: Number(r.otherAmount),
       bonus: Number(r.bonus),
       netSalaryPaid: Number(r.netSalary),
-      // Rebuilt from the components rather than read back from netSalary,
-      // which the engine has already rounded to
-      // whole rupees.
-      netSalaryUnrounded:
-        Number(r.salaryAfterAbsence) +
-        Number(r.bonus) +
-        Number(r.otAmount) -
-        Number(r.totalDeductions) +
-        Number(r.otherAmount),
       dateOfPayment,
     }));
 
@@ -94,9 +85,7 @@ export async function GET(request: NextRequest) {
         statutoryRef: settings?.statutoryRef || "Vide rule 6 A of A.P. PAYMENT OF Wages Rules, 1937",
         year: period.year,
         month: period.month,
-        // VPFL runs no canteen; VPPL keeps the column even in a nil month.
         showCanteen: company !== "VPFL",
-        matchPrintedRegister: company !== "VPFL",
       },
       rows
     );

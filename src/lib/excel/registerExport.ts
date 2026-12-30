@@ -22,12 +22,6 @@ export interface RegisterRow {
   otherAmount: number;
   bonus: number;
   netSalaryPaid: number;
-  /**
-   * Net salary before the whole-rupee rounding that netSalaryPaid carries,
-   * so the register shows what the arithmetic produced alongside what is
-   * actually paid.
-   */
-  netSalaryUnrounded: number;
   dateOfPayment: string;
 }
 
@@ -38,17 +32,8 @@ export interface RegisterHeader {
   statutoryRef: string;
   year: number;
   month: number;
-  /** VPFL runs no canteen, so its register omits the column entirely. VPPL
-   *  keeps it even in a month with no charges, so a nil month reads as nil
-   *  rather than as a missing column. */
+  /** VPFL runs no canteen, so its register leaves that column out. */
   showCanteen: boolean;
-  /**
-   * Produce exactly the factory's printed register (VPPL): its 21 columns, no
-   * totals or rounding rows. Overtime and Other Amount stay even in a month
-   * with none. Attendance Bonus is not on the printed sheet, so it appears
-   * only if a bonus was paid — otherwise the row would not add up to its net.
-   */
-  matchPrintedRegister: boolean;
 }
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -80,18 +65,15 @@ interface Group {
 }
 
 /**
- * The register's columns depend on the company: VPPL's sheet carries PF/ESI/
- * canteen/OT and no bonus, VPFL's carries an attendance bonus and none of
- * those. Rather than hard-code a layout per company code, a column is included
- * when the period actually has data for it — so a company that never pays a
- * bonus never sees the column, and one that does gets it automatically.
- * VPPL's layout is fixed instead: see RegisterHeader.matchPrintedRegister.
+ * The factory's printed register, the same for every company except that
+ * Canteen Charges is left out where there is no canteen. The columns stay even
+ * in a month with nothing to show, so a nil month reads as nil rather than as
+ * a missing column. Attendance Bonus is not on the printed
+ * sheet, so it appears only if a bonus was paid — otherwise the row would not
+ * add up to its net.
  */
-function buildGroups(rows: RegisterRow[], showCanteen: boolean, printed: boolean): Group[] {
-  const any = (pick: (r: RegisterRow) => number) => rows.some((r) => pick(r) !== 0);
-  const showOt = printed || any((r) => r.otAmount);
-  const showOther = printed || any((r) => r.otherAmount);
-  const showBonus = !printed || any((r) => r.bonus);
+function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
+  const showBonus = rows.some((r) => r.bonus !== 0);
 
   const deductions: Col[] = [
     { label: "Provident Fund", width: 12, get: (r) => orBlank(r.pf) },
@@ -125,60 +107,39 @@ function buildGroups(rows: RegisterRow[], showCanteen: boolean, printed: boolean
       ],
     },
     { label: "Deductions", subs: deductions },
-  ];
-
-  if (showOt) {
-    groups.push({
+    {
       label: "Over-Time / Late Hours",
       subs: [{ label: "Over-Time / Late Hours", width: 14, get: (r) => orBlank(r.otAmount) }],
-    });
-  }
-  // VPFL: always present, so a month with no bonus reads as nil rather than
-  // as a missing column.
+    },
+  ];
+
   if (showBonus) {
     groups.push({
       label: "Attendance Bonus",
       subs: [{ label: "Attendance Bonus", width: 13, get: (r) => orBlank(r.bonus) }],
     });
   }
-  if (showOther) {
-    groups.push({
+  groups.push(
+    {
       label: "Other Amount",
       subs: [{ label: "Other Amount", width: 12, get: (r) => orBlank(r.otherAmount) }],
-    });
-  }
-
-  groups.push({
-    label: "Net Salary Paid",
-    subs: [{ label: "Net Salary Paid", width: 14, get: (r) => round0(r.netSalaryPaid) }],
-  });
-  if (!printed) {
-    groups.push({
-      label: "Net Salary (Unrounded)",
-      subs: [
-        {
-          label: "Net Salary (Unrounded)",
-          width: 16,
-          get: (r) => Math.round(r.netSalaryUnrounded * 100) / 100,
-        },
-      ],
-    });
-  }
-  groups.push(
+    },
+    {
+      label: "Net Salary Paid",
+      subs: [{ label: "Net Salary Paid", width: 14, get: (r) => round0(r.netSalaryPaid) }],
+    },
     { label: "Signature", subs: [{ label: "Signature", width: 12, get: () => "" }] },
     { label: "Date of Payment", subs: [{ label: "Date of Payment", width: 13, get: (r) => r.dateOfPayment }] },
     { label: "Remarks", subs: [{ label: "Remarks", width: 14, get: () => "" }] }
   );
 
-  if (printed) {
-    for (const group of groups) {
-      for (const sub of group.subs) sub.width = PRINTED_WIDTHS[sub.label] ?? sub.width;
-    }
+  for (const group of groups) {
+    for (const sub of group.subs) sub.width = PRINTED_WIDTHS[sub.label] ?? sub.width;
   }
   return groups;
 }
 
-/** Column proportions of the printed VPPL register. */
+/** Column proportions of the printed register. */
 const PRINTED_WIDTHS: Record<string, number> = {
   "Sl. No": 6,
   "Name of the Worker": 25,
@@ -212,7 +173,7 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
     pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
 
-  const groups = buildGroups(rows, header.showCanteen, header.matchPrintedRegister);
+  const groups = buildGroups(rows, header.showCanteen);
   const cols = groups.flatMap((g) => g.subs);
   const TOTAL_COLUMNS = cols.length;
   sheet.columns = cols.map((c) => ({ width: c.width }));
@@ -301,10 +262,11 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
   sheet.getRow(7).height = 30;
 
   // Data rows. Rupee amounts are whole rupees, matching the payroll engine's
-  // round0 so the sheet reconciles line for line.
+  // round0 so the sheet reconciles line for line. Like the printed register,
+  // the sheet ends at the last worker: no totals rows.
   let rowIdx = 8;
   for (const r of rows) {
-    if (header.matchPrintedRegister) sheet.getRow(rowIdx).height = 19;
+    sheet.getRow(rowIdx).height = 19;
     cols.forEach((c, i) => {
       const cell = sheet.getCell(rowIdx, i + 1);
       const v = c.get(r);
@@ -313,57 +275,10 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
       cell.font = { size: 9 };
       cell.alignment = { horizontal: c.label === "Name of the Worker" ? "left" : "center", vertical: "middle" };
       if (typeof v === "number") {
-        // The unrounded column is the only one carrying paise.
-        cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : RUPEES;
+        cell.numFmt = RUPEES;
       }
     });
     rowIdx++;
-  }
-
-  // Two closing rows: the column totals, then the rounding difference on its
-  // own line. The difference is not a sum of its column, so it cannot share a
-  // row with the totals without one being mistaken for the other. The printed
-  // VPPL register ends at the last worker, so it has neither.
-  if (rows.length && !header.matchPrintedRegister) {
-    const nameCol = cols.findIndex((c) => c.label === "Name of the Worker");
-    const unroundedCol = cols.findIndex((c) => c.label === "Net Salary (Unrounded)");
-    // Day counts and the serial number are not money; summing them is noise.
-    const notMoney = new Set(["Sl. No", "Name of the Worker", "No. of days Worked", "No. of days absent"]);
-
-    const totalsRow = rowIdx;
-    cols.forEach((c, i) => {
-      const cell = sheet.getCell(totalsRow, i + 1);
-      cell.border = THIN_BORDER;
-      cell.font = { bold: true, size: 9 };
-      cell.alignment = { horizontal: i === nameCol ? "left" : "center", vertical: "middle" };
-      if (i === nameCol) {
-        cell.value = "Total";
-        return;
-      }
-      if (notMoney.has(c.label)) return;
-      const sum = rows.reduce((a, r) => {
-        const v = c.get(r);
-        return a + (typeof v === "number" ? v : 0);
-      }, 0);
-      if (!sum) return;
-      cell.value = c.label === "Net Salary (Unrounded)" ? Math.round(sum * 100) / 100 : round0(sum);
-      cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : RUPEES;
-    });
-
-    const diffRow = rowIdx + 1;
-    const roundingDifference = rows.reduce((a, r) => a + (r.netSalaryPaid - r.netSalaryUnrounded), 0);
-    for (let c = 1; c <= TOTAL_COLUMNS; c++) sheet.getCell(diffRow, c).border = THIN_BORDER;
-
-    const label = sheet.getCell(diffRow, nameCol + 1);
-    label.value = "Rounding difference (net paid - unrounded)";
-    label.font = { bold: true, size: 9 };
-    label.alignment = { horizontal: "left", vertical: "middle" };
-
-    const value = sheet.getCell(diffRow, unroundedCol + 1);
-    value.value = Math.round(roundingDifference * 100) / 100;
-    value.numFmt = "#,##0.00";
-    value.font = { bold: true, size: 9 };
-    value.alignment = { horizontal: "center", vertical: "middle" };
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
