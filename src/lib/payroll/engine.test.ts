@@ -13,7 +13,7 @@ import {
   computeSalaryAfterAbsence,
   PayrollValidationError,
   round0,
-  round10,
+  computeNetSalary,
 } from "./engine";
 
 describe("computePresentDaysFromAbsences", () => {
@@ -455,7 +455,7 @@ describe("round0 — whole rupee, matching the Register of Wages", () => {
 // The whole point of whole-rupee rounding: a payslip must add up exactly, so
 // the register can be reconciled against the spreadsheet line by line.
 describe("register reconciles", () => {
-  it("earnings are whole rupees; net is rounded to a payable multiple of 10", () => {
+  it("earnings and net are both whole rupees", () => {
     const r = calculateEmployeePayroll({
       basicSalary: 41500,
       monthlySalary: 41500,
@@ -482,23 +482,22 @@ describe("register reconciles", () => {
     expect(r.otAmount).toBe(6695);
     expect(Number.isInteger(r.totalEarnings)).toBe(true);
 
-    // Net is the amount handed over, so it always ends in a zero. It is no
-    // longer exactly earnings minus deductions — that gap is deliberate and is
-    // what the register's unrounded column reports.
-    expect(r.netSalary % 10).toBe(0);
-    const exact = r.totalEarnings - r.totalDeductions;
-    expect(r.netSalary).toBe(44370);
-    expect(exact).toBe(44368);
-    expect(Math.abs(r.netSalary - exact)).toBeLessThanOrEqual(5);
+    // 38822.58 + 6695 - 1150 = 44367.58 -> 44368, not 44370.
+    expect(r.netSalary).toBe(44368);
+    expect(r.netSalary).toBe(r.totalEarnings - r.totalDeductions);
   });
 
-  it("rounds the net to the closest ten in either direction", () => {
-    expect(round10(17026.67)).toBe(17030);
-    expect(round10(8506.67)).toBe(8510);
-    expect(round10(21266.67)).toBe(21270);
-    expect(round10(14370)).toBe(14370);
-    expect(round10(3704)).toBe(3700);
-    expect(round10(0)).toBe(0);
+  it("rounds the net to the nearest rupee: 50 paise or more up, less than 50 down", () => {
+    expect(computeNetSalary(437.67, 0, 0)).toBe(438);
+    expect(computeNetSalary(437.5, 0, 0)).toBe(438);
+    expect(computeNetSalary(437.49, 0, 0)).toBe(437);
+    expect(computeNetSalary(3704, 0, 0)).toBe(3704);
+    expect(computeNetSalary(0, 0, 0)).toBe(0);
+  });
+
+  it("rounds the net once, from exact earnings, not from rounded ones", () => {
+    // 999.6 - 0.3 = 999.3 -> 999; rounding earnings to 1000 first would give 1000.
+    expect(computeNetSalary(999.6, 0.3, 0)).toBe(999);
   });
 });
 
@@ -655,7 +654,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
     expect(r.netSalary).toBe(20000 - 1000);
   });
 
-  it("otherAmount is prorated by payable days / working days", () => {
+  it("otherAmount is added to the net as entered, not to earnings, whatever the attendance", () => {
     const r = calculateEmployeePayroll({
       basicSalary: 20000,
       monthlySalary: 20000,
@@ -679,13 +678,42 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
     });
     // 3 actual absences, 1 covered by paid leave, 2 deductible -> payableDays = 23
     expect(r.payableDays).toBe(23);
-    // otherAmount prorated: 1000 / 25 * 23 = 920
-    expect(r.otherAmount).toBe(920);
-    // totalEarnings = salaryAfterAbsence(18400) + 920 = 19320 -> r10 = 19320
-    expect(r.totalEarnings).toBe(19320);
+    expect(r.otherAmount).toBe(1000);
+    expect(r.totalEarnings).toBe(18400);
+    expect(r.netSalary).toBe(19400);
   });
 
-  it("otherAmount full when no absences", () => {
+  // Reconciles with a printed register row (anonymized).
+  it("matches the printed register: 47,700 - 950 + 5,301 OT + 439 other = 52,490", () => {
+    const r = calculateEmployeePayroll({
+      basicSalary: 53000,
+      monthlySalary: 53000,
+      workingDays: 30,
+      presentDays: 27,
+      actualAbsentDays: 3,
+      advanceAmount: 0,
+      paidLeaveApplicable: false,
+      canteenCharges: 750,
+      otDays: 3,
+      otherAmount: 439,
+      pfApplicable: false,
+      esiApplicable: false,
+      ptApplicable: true,
+      bonusApplicable: false,
+      attendanceRecorded: true,
+      bonusRule: null,
+      pfRule: null,
+      esiRule: null,
+      ptSlabs,
+    });
+    expect(r.salaryAfterAbsence).toBe(47700);
+    expect(r.otAmount).toBe(5301);
+    expect(r.totalEarnings).toBe(53001);
+    expect(r.totalDeductions).toBe(950);
+    expect(r.netSalary).toBe(52490);
+  });
+
+  it("a negative otherAmount is deducted from the net, leaving earnings and deductions alone", () => {
     const r = calculateEmployeePayroll({
       basicSalary: 20000,
       monthlySalary: 20000,
@@ -696,7 +724,7 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       paidLeaveApplicable: true,
       canteenCharges: 0,
       otDays: 0,
-      otherAmount: 500,
+      otherAmount: -500,
       pfApplicable: false,
       esiApplicable: false,
       ptApplicable: false,
@@ -707,8 +735,10 @@ describe("calculateEmployeePayroll — end to end (spec sample payroll flow, sec
       esiRule: null,
       ptSlabs: [],
     });
-    expect(r.otherAmount).toBe(500);
-    expect(r.totalEarnings).toBe(20500);
+    expect(r.otherAmount).toBe(-500);
+    expect(r.totalEarnings).toBe(20000);
+    expect(r.totalDeductions).toBe(0);
+    expect(r.netSalary).toBe(19500);
   });
 
   it("rejects negative advance", () => {

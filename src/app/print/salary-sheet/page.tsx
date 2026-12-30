@@ -61,13 +61,7 @@ function PayslipCard({ record, monthLabel }: { record: PayrollRecordRow; monthLa
   const hasCanteen = Number(record.canteenCharges) > 0;
   const hasChequePayment = Number(record.chequeAmount) > 0;
 
-  const otherAmt = Number(record.otherAmount);
-  const proratedOther = record.workingDays > 0
-    ? Math.round((otherAmt / record.workingDays) * record.payableDays * 100) / 100
-    : otherAmt;
-  const displayTotalSalary = Number(record.monthlySalary) + otherAmt;
-  const displayAbsenceDeduction = Number(record.absenceDeduction) + (otherAmt - proratedOther);
-  const displaySalaryAfterAbsence = Number(record.salaryAfterAbsence) + proratedOther;
+  const hasOther = Number(record.otherAmount) !== 0;
 
   return (
     <div className="payslip-col flex flex-col justify-between p-3.5 bg-white border border-slate-400 rounded-sm text-slate-800 text-[11px]">
@@ -124,15 +118,15 @@ function PayslipCard({ record, monthLabel }: { record: PayrollRecordRow; monthLa
           <div className="space-y-0.5">
             <div className="flex justify-between text-slate-600">
               <span>Total Salary</span>
-              <span className="font-medium text-slate-900">{formatCurrencyINR(displayTotalSalary)}</span>
+              <span className="font-medium text-slate-900">{formatCurrencyINR(record.monthlySalary)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>Absence Deduction</span>
-              <span className="font-medium text-slate-900">{formatCurrencyINR(displayAbsenceDeduction)}</span>
+              <span className="font-medium text-slate-900">{formatCurrencyINR(record.absenceDeduction)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>Salary After Absence</span>
-              <span className="font-medium text-slate-900">{formatCurrencyINR(displaySalaryAfterAbsence)}</span>
+              <span className="font-medium text-slate-900">{formatCurrencyINR(record.salaryAfterAbsence)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>Full Attendance Bonus</span>
@@ -189,6 +183,12 @@ function PayslipCard({ record, monthLabel }: { record: PayrollRecordRow; monthLa
 
       {/* Net Salary at Bottom */}
       <div className="mt-auto">
+        {hasOther && (
+          <div className="flex justify-between text-slate-600 pb-1">
+            <span>Other Amount</span>
+            <span className="font-medium text-slate-900">{formatCurrencyINR(record.otherAmount)}</span>
+          </div>
+        )}
         <div className="border-t-2 border-slate-900 pt-2 flex justify-between items-center">
           <span className="font-bold text-[11px] uppercase tracking-wide text-slate-900">NET SALARY</span>
           <span className="font-extrabold text-[13px] text-slate-900">{formatCurrencyINR(record.netSalary)}</span>

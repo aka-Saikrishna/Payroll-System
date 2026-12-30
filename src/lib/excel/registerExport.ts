@@ -42,6 +42,13 @@ export interface RegisterHeader {
    *  keeps it even in a month with no charges, so a nil month reads as nil
    *  rather than as a missing column. */
   showCanteen: boolean;
+  /**
+   * Produce exactly the factory's printed register (VPPL): its 21 columns, no
+   * totals or rounding rows. Overtime and Other Amount stay even in a month
+   * with none. Attendance Bonus is not on the printed sheet, so it appears
+   * only if a bonus was paid — otherwise the row would not add up to its net.
+   */
+  matchPrintedRegister: boolean;
 }
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -55,6 +62,8 @@ const THIN_BORDER: Partial<ExcelJS.Borders> = {
 const TITLE_SIZE = 13;
 
 const round0 = (v: number) => Math.round(v);
+/** Lakh grouping as on the printed register (1,50,000), on any computer. */
+const RUPEES = "[>=10000000]##\\,##\\,##\\,##0;[>=100000]##\\,##\\,##0;#,##0";
 /** Blank instead of a row of zeroes for columns that are usually empty. */
 const orBlank = (v: number) => (v ? round0(v) : "");
 
@@ -76,11 +85,13 @@ interface Group {
  * those. Rather than hard-code a layout per company code, a column is included
  * when the period actually has data for it — so a company that never pays a
  * bonus never sees the column, and one that does gets it automatically.
+ * VPPL's layout is fixed instead: see RegisterHeader.matchPrintedRegister.
  */
-function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
+function buildGroups(rows: RegisterRow[], showCanteen: boolean, printed: boolean): Group[] {
   const any = (pick: (r: RegisterRow) => number) => rows.some((r) => pick(r) !== 0);
-  const hasOt = any((r) => r.otAmount);
-  const hasOther = any((r) => r.otherAmount);
+  const showOt = printed || any((r) => r.otAmount);
+  const showOther = printed || any((r) => r.otherAmount);
+  const showBonus = !printed || any((r) => r.bonus);
 
   const deductions: Col[] = [
     { label: "Provident Fund", width: 12, get: (r) => orBlank(r.pf) },
@@ -116,29 +127,33 @@ function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
     { label: "Deductions", subs: deductions },
   ];
 
-  if (hasOt) {
+  if (showOt) {
     groups.push({
       label: "Over-Time / Late Hours",
       subs: [{ label: "Over-Time / Late Hours", width: 14, get: (r) => orBlank(r.otAmount) }],
     });
   }
-  // Always present, like PF/ESI/PT: the register should show the bonus line
-  // even in a month where nothing was paid, so a reader can see it was nil
-  // rather than wonder whether the column is missing.
-  groups.push({
-    label: "Attendance Bonus",
-    subs: [{ label: "Attendance Bonus", width: 13, get: (r) => orBlank(r.bonus) }],
-  });
-  if (hasOther) {
+  // VPFL: always present, so a month with no bonus reads as nil rather than
+  // as a missing column.
+  if (showBonus) {
+    groups.push({
+      label: "Attendance Bonus",
+      subs: [{ label: "Attendance Bonus", width: 13, get: (r) => orBlank(r.bonus) }],
+    });
+  }
+  if (showOther) {
     groups.push({
       label: "Other Amount",
       subs: [{ label: "Other Amount", width: 12, get: (r) => orBlank(r.otherAmount) }],
     });
   }
 
-  groups.push(
-    { label: "Net Salary Paid", subs: [{ label: "Net Salary Paid", width: 14, get: (r) => round0(r.netSalaryPaid) }] },
-    {
+  groups.push({
+    label: "Net Salary Paid",
+    subs: [{ label: "Net Salary Paid", width: 14, get: (r) => round0(r.netSalaryPaid) }],
+  });
+  if (!printed) {
+    groups.push({
       label: "Net Salary (Unrounded)",
       subs: [
         {
@@ -147,14 +162,45 @@ function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
           get: (r) => Math.round(r.netSalaryUnrounded * 100) / 100,
         },
       ],
-    },
+    });
+  }
+  groups.push(
     { label: "Signature", subs: [{ label: "Signature", width: 12, get: () => "" }] },
     { label: "Date of Payment", subs: [{ label: "Date of Payment", width: 13, get: (r) => r.dateOfPayment }] },
     { label: "Remarks", subs: [{ label: "Remarks", width: 14, get: () => "" }] }
   );
 
+  if (printed) {
+    for (const group of groups) {
+      for (const sub of group.subs) sub.width = PRINTED_WIDTHS[sub.label] ?? sub.width;
+    }
+  }
   return groups;
 }
+
+/** Column proportions of the printed VPPL register. */
+const PRINTED_WIDTHS: Record<string, number> = {
+  "Sl. No": 6,
+  "Name of the Worker": 25,
+  "Basic Salary": 11,
+  HRA: 6,
+  Conveyance: 11,
+  Total: 10,
+  "No. of days Worked": 10,
+  "No. of days absent": 10,
+  "Total Gross Salary": 11,
+  "Provident Fund": 10,
+  "ESI Contribution": 11.5,
+  "Professional Tax": 11.5,
+  Advance: 9,
+  "Canteen Charges": 9,
+  "Over-Time / Late Hours": 11,
+  "Other Amount": 9,
+  "Net Salary Paid": 14.5,
+  Signature: 11,
+  "Date of Payment": 11,
+  Remarks: 10,
+};
 
 /**
  * Builds a workbook replicating the factory's "Payment Register - Register
@@ -163,10 +209,10 @@ function buildGroups(rows: RegisterRow[], showCanteen: boolean): Group[] {
 export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows: RegisterRow[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(`${MONTH_NAMES[header.month - 1]} ${header.year}`, {
-    pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
 
-  const groups = buildGroups(rows, header.showCanteen);
+  const groups = buildGroups(rows, header.showCanteen, header.matchPrintedRegister);
   const cols = groups.flatMap((g) => g.subs);
   const TOTAL_COLUMNS = cols.length;
   sheet.columns = cols.map((c) => ({ width: c.width }));
@@ -206,7 +252,7 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
 
   sheet.mergeCells(3, monthColStart, 3, TOTAL_COLUMNS);
   sheet.getCell(3, monthColStart).value = `${MONTH_NAMES[header.month - 1].toUpperCase()} ${header.year}`;
-  sheet.getCell(3, monthColStart).font = { bold: true, size: 10 };
+  sheet.getCell(3, monthColStart).font = { bold: true, size: TITLE_SIZE };
   sheet.getCell(3, monthColStart).alignment = { horizontal: "center", vertical: "middle" };
   // Two lines at title size need the extra height or the address is clipped.
   sheet.getRow(3).height = 40;
@@ -217,7 +263,8 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
   sheet.getCell(4, 1).font = { bold: true, size: 10 };
   sheet.mergeCells(4, 8, 4, Math.min(13, TOTAL_COLUMNS));
   sheet.getCell(4, 8).value = header.managerName;
-  sheet.getCell(4, 8).font = { size: 10 };
+  sheet.getCell(4, 8).font = { size: TITLE_SIZE };
+  sheet.getRow(4).height = 20;
 
   // Row 5: blank spacer
   sheet.getRow(5).height = 6;
@@ -257,6 +304,7 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
   // round0 so the sheet reconciles line for line.
   let rowIdx = 8;
   for (const r of rows) {
+    if (header.matchPrintedRegister) sheet.getRow(rowIdx).height = 19;
     cols.forEach((c, i) => {
       const cell = sheet.getCell(rowIdx, i + 1);
       const v = c.get(r);
@@ -266,7 +314,7 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
       cell.alignment = { horizontal: c.label === "Name of the Worker" ? "left" : "center", vertical: "middle" };
       if (typeof v === "number") {
         // The unrounded column is the only one carrying paise.
-        cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : "#,##0";
+        cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : RUPEES;
       }
     });
     rowIdx++;
@@ -274,8 +322,9 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
 
   // Two closing rows: the column totals, then the rounding difference on its
   // own line. The difference is not a sum of its column, so it cannot share a
-  // row with the totals without one being mistaken for the other.
-  if (rows.length) {
+  // row with the totals without one being mistaken for the other. The printed
+  // VPPL register ends at the last worker, so it has neither.
+  if (rows.length && !header.matchPrintedRegister) {
     const nameCol = cols.findIndex((c) => c.label === "Name of the Worker");
     const unroundedCol = cols.findIndex((c) => c.label === "Net Salary (Unrounded)");
     // Day counts and the serial number are not money; summing them is noise.
@@ -298,7 +347,7 @@ export async function buildRegisterOfWagesWorkbook(header: RegisterHeader, rows:
       }, 0);
       if (!sum) return;
       cell.value = c.label === "Net Salary (Unrounded)" ? Math.round(sum * 100) / 100 : round0(sum);
-      cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : "#,##0";
+      cell.numFmt = c.label === "Net Salary (Unrounded)" ? "#,##0.00" : RUPEES;
     });
 
     const diffRow = rowIdx + 1;

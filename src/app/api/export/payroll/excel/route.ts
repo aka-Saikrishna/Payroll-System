@@ -3,8 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession, handleApiError, ApiError } from "@/lib/api-helpers";
 import { buildRegisterOfWagesWorkbook, RegisterRow } from "@/lib/excel/registerExport";
 import { getCompanyByCode } from "@/lib/companies";
-import { computeProratedOtherAmount } from "@/lib/payroll/engine";
-import { formatDate } from "@/lib/date-utils";
+import { formatRegisterDate, parseDateInput } from "@/lib/date-utils";
 
 export const runtime = "nodejs";
 
@@ -20,6 +19,14 @@ export async function GET(request: NextRequest) {
     const company = request.nextUrl.searchParams.get("company") || "VPPL";
     const employeeIdsParam = request.nextUrl.searchParams.get("employeeIds")?.trim();
     const employeeIds = employeeIdsParam ? employeeIdsParam.split(",").filter(Boolean) : null;
+
+    // Date of Payment as picked beside Export Excel. Without one, the day the
+    // payroll was finalized is printed, or nothing while it is still open.
+    const paymentDateParam = request.nextUrl.searchParams.get("paymentDate");
+    const pickedDate = paymentDateParam ? parseDateInput(paymentDateParam) : null;
+    if (paymentDateParam && !pickedDate) throw new ApiError(400, "Date of Payment is not a valid date");
+    const paymentDate = pickedDate ?? period.finalizedAt;
+    const dateOfPayment = paymentDate ? formatRegisterDate(paymentDate) : "";
 
     const [records, settings] = await Promise.all([
       prisma.payrollRecord.findMany({
@@ -58,22 +65,20 @@ export async function GET(request: NextRequest) {
       canteenCharges: Number(r.canteenCharges),
       totalDeductions: Number(r.totalDeductions),
       otAmount: Number(r.otAmount),
-      // The stored figure is the raw monthly Other Salary; what was actually
-      // paid is that pro-rated by attendance. Reporting the raw value here
-      // would leave the register short of its own Net Salary column.
-      otherAmount: computeProratedOtherAmount(Number(r.otherAmount), r.workingDays, r.payableDays),
+      // Signed adjustment to the net: negative figures are deductions.
+      otherAmount: Number(r.otherAmount),
       bonus: Number(r.bonus),
       netSalaryPaid: Number(r.netSalary),
       // Rebuilt from the components rather than read back from netSalary,
-      // which the engine has already rounded twice — once on total earnings
-      // and again on the net.
+      // which the engine has already rounded to
+      // whole rupees.
       netSalaryUnrounded:
         Number(r.salaryAfterAbsence) +
         Number(r.bonus) +
-        Number(r.otAmount) +
-        computeProratedOtherAmount(Number(r.otherAmount), r.workingDays, r.payableDays) -
-        Number(r.totalDeductions),
-      dateOfPayment: r.status === "FINALIZED" ? formatDate(r.updatedAt) : "",
+        Number(r.otAmount) -
+        Number(r.totalDeductions) +
+        Number(r.otherAmount),
+      dateOfPayment,
     }));
 
     const buffer = await buildRegisterOfWagesWorkbook(
@@ -91,6 +96,7 @@ export async function GET(request: NextRequest) {
         month: period.month,
         // VPFL runs no canteen; VPPL keeps the column even in a nil month.
         showCanteen: company !== "VPFL",
+        matchPrintedRegister: company !== "VPFL",
       },
       rows
     );

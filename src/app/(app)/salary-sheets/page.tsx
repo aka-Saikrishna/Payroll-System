@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { PeriodPicker } from "@/components/ui/PeriodPicker";
+import { PaymentDateInput } from "@/components/ui/PaymentDateInput";
 import { Toolbar } from "@/components/ui/Toolbar";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -53,10 +54,6 @@ function r2(n: number) {
 
 // Whole rupees — must mirror round0() in the payroll engine, otherwise the
 // optimistic cell update would show a different figure than the server saves.
-function r10(n: number) {
-  return Math.round(n / 10) * 10;
-}
-
 function r0(n: number) {
   return Math.round(n);
 }
@@ -68,6 +65,7 @@ function EditableAmount({
   width = "w-20",
   step = "1",
   align = "right",
+  allowNegative = false,
 }: {
   value: number;
   onCommit: (n: number) => void;
@@ -75,6 +73,7 @@ function EditableAmount({
   width?: string;
   step?: string;
   align?: "left" | "right";
+  allowNegative?: boolean;
 }) {
   const [local, setLocal] = useState(String(value));
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +85,7 @@ function EditableAmount({
 
   function commit() {
     const n = Number(local);
-    if (Number.isNaN(n) || n < 0) {
+    if (Number.isNaN(n) || (n < 0 && !allowNegative)) {
       setError("Invalid");
       setLocal(String(value));
       return;
@@ -189,12 +188,10 @@ function SalarySheetRow({
       const prev = queryClient.getQueryData(recordsQueryKey);
       const otAmount = r0(vals.otDays * Number(record.dailyRate));
       const bonus = Number(record.bonus);
-      const proratedOther = record.workingDays > 0
-        ? r2((vals.otherAmount / record.workingDays) * record.payableDays)
-        : vals.otherAmount;
-      const totalEarnings = r0(Number(record.salaryAfterAbsence) + bonus + otAmount + proratedOther);
+      const exactEarnings = Number(record.salaryAfterAbsence) + bonus + otAmount;
+      const totalEarnings = r0(exactEarnings);
       const totalDeductions = r2(Number(record.pf) + Number(record.esi) + Number(record.pt) + Number(record.advance) + vals.canteenCharges);
-      const netSalary = r10(totalEarnings - totalDeductions);
+      const netSalary = r0(r2(exactEarnings - totalDeductions + vals.otherAmount));
       const cheque = r2(Math.min(Math.max(Number(record.chequeAmount), 0), Math.max(netSalary, 0)));
       patchRecord({ otDays: String(vals.otDays), otAmount: String(otAmount), otherAmount: String(vals.otherAmount), canteenCharges: String(vals.canteenCharges), totalEarnings: String(totalEarnings), totalDeductions: String(totalDeductions), netSalary: String(netSalary), cashAmount: String(r2(netSalary - cheque)), chequeAmount: String(cheque) });
       return { prev };
@@ -210,7 +207,8 @@ function SalarySheetRow({
       await queryClient.cancelQueries({ queryKey: recordsQueryKey });
       const prev = queryClient.getQueryData(recordsQueryKey);
       const totalDeductions = r2(Number(record.pf) + Number(record.esi) + Number(record.pt) + amount + Number(record.canteenCharges));
-      const netSalary = r10(Number(record.totalEarnings) - totalDeductions);
+      const exactEarnings = Number(record.salaryAfterAbsence) + Number(record.bonus) + Number(record.otAmount);
+      const netSalary = r0(r2(exactEarnings - totalDeductions + Number(record.otherAmount)));
       const cheque = r2(Math.min(Math.max(Number(record.chequeAmount), 0), Math.max(netSalary, 0)));
       patchRecord({ advance: String(amount), totalDeductions: String(totalDeductions), netSalary: String(netSalary), cashAmount: String(r2(netSalary - cheque)), chequeAmount: String(cheque) });
       return { prev };
@@ -275,14 +273,7 @@ function SalarySheetRow({
         <ReadCell value={formatCurrencyINR(record.conveyance)} />
       </td>
       <td>
-        <EditableAmount
-          value={Number(record.otherAmount)}
-          disabled={disabled}
-          onCommit={(n) => mutExtras.mutate({ canteenCharges: Number(record.canteenCharges), otDays: Number(record.otDays), otherAmount: n })}
-        />
-      </td>
-      <td>
-        <ReadCell value={formatCurrencyINR(Number(record.monthlySalary) + Number(record.otherAmount))} emphasis />
+        <ReadCell value={formatCurrencyINR(record.monthlySalary)} emphasis />
       </td>
 
       {/* Attendance */}
@@ -360,6 +351,16 @@ function SalarySheetRow({
         <ReadCell value={formatCurrencyINR(record.totalDeductions)} emphasis />
       </td>
 
+      {/* Other Amount — adjusts the net directly; negative is a deduction */}
+      <td>
+        <EditableAmount
+          value={Number(record.otherAmount)}
+          disabled={disabled}
+          allowNegative
+          onCommit={(n) => mutExtras.mutate({ canteenCharges: Number(record.canteenCharges), otDays: Number(record.otDays), otherAmount: n })}
+        />
+      </td>
+
       {/* Net Salary */}
       <td>
         <ReadCell value={formatCurrencyINR(record.netSalary)} emphasis />
@@ -400,6 +401,7 @@ export default function SalarySheetsPage() {
     : now.getFullYear();
   const [year, setYear] = useState(defaultYear);
   const [month, setMonth] = useState(defaultMonth);
+  const [paymentDate, setPaymentDate] = useState("");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 300);
   const [generating, setGenerating] = useState(false);
@@ -694,9 +696,7 @@ export default function SalarySheetsPage() {
       basic: acc.basic + Number(r.basicSalary),
       hra: acc.hra + Number(r.hra),
       conveyance: acc.conveyance + Number(r.conveyance),
-      otherSalary: acc.otherSalary + Number(r.otherAmount),
-      // Mirrors the row's Total cell, which shows monthlySalary + otherAmount.
-      rateOfPay: acc.rateOfPay + Number(r.monthlySalary) + Number(r.otherAmount),
+      rateOfPay: acc.rateOfPay + Number(r.monthlySalary),
       salary: acc.salary + Number(r.salaryAfterAbsence),
       bonus: acc.bonus + Number(r.bonus),
       otAmount: acc.otAmount + Number(r.otAmount),
@@ -707,35 +707,41 @@ export default function SalarySheetsPage() {
       advance: acc.advance + Number(r.advance),
       canteen: acc.canteen + Number(r.canteenCharges),
       deductions: acc.deductions + Number(r.totalDeductions),
+      otherAmount: acc.otherAmount + Number(r.otherAmount),
       net: acc.net + Number(r.netSalary),
       cash: acc.cash + Number(r.cashAmount),
       cheque: acc.cheque + Number(r.chequeAmount),
     }),
     {
-      basic: 0, hra: 0, conveyance: 0, otherSalary: 0, rateOfPay: 0,
+      basic: 0, hra: 0, conveyance: 0, rateOfPay: 0,
       salary: 0, bonus: 0, otAmount: 0, earnings: 0,
       pf: 0, esi: 0, pt: 0, advance: 0, canteen: 0, deductions: 0,
-      net: 0, cash: 0, cheque: 0,
+      otherAmount: 0, net: 0, cash: 0, cheque: 0,
     }
   );
 
   return (
     <div className="flex flex-col h-full gap-4">
       <div className="shrink-0 flex items-center justify-between flex-wrap gap-3">
-        <PeriodPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
-        <div className="flex items-center gap-2">
+        <PeriodPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); setPaymentDate(""); }} />
+        <div className="flex items-center flex-wrap gap-2">
           {periodData && <StatusBadge status={periodData.status} />}
           <button className="btn-secondary" onClick={() => refetch()}>
             Refresh
           </button>
           {periodId && (
-            <a
-              href={`/api/export/payroll/excel?periodId=${periodId}${companyQuery}${employeeIdsQuery}`}
-              className="btn-secondary"
-              download
-            >
-              <DownloadIcon /> Export Excel{someSelected ? ` (${selectedIds.size})` : ""}
-            </a>
+            <>
+              <PaymentDateInput value={paymentDate} onChange={setPaymentDate} />
+              <a
+                href={`/api/export/payroll/excel?periodId=${periodId}${companyQuery}${employeeIdsQuery}${
+                  paymentDate ? `&paymentDate=${paymentDate}` : ""
+                }`}
+                className="btn-secondary"
+                download
+              >
+                <DownloadIcon /> Export Excel{someSelected ? ` (${selectedIds.size})` : ""}
+              </a>
+            </>
           )}
           {records.length > 0 &&
             (draftOrder ? (
@@ -895,7 +901,7 @@ export default function SalarySheetsPage() {
                 >
                   Employee Name
                 </th>
-                <th colSpan={5} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
+                <th colSpan={4} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
                   Rate of Pay
                 </th>
                 <th colSpan={7} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
@@ -906,6 +912,13 @@ export default function SalarySheetsPage() {
                 </th>
                 <th colSpan={showCanteen ? 6 : 5} className="sticky top-0 z-[8] text-center border-l border-navy-200 !bg-white">
                   Deductions
+                </th>
+                <th
+                  rowSpan={2}
+                  className="sticky top-0 z-[8] border-l border-navy-200 !bg-white"
+                  title="Added to the net salary. Enter a minus figure (e.g. -500) to deduct."
+                >
+                  Other Amount (+/−)
                 </th>
                 <th rowSpan={2} className="sticky top-0 z-[8] border-l border-navy-200 !bg-white">
                   Net Salary
@@ -921,7 +934,6 @@ export default function SalarySheetsPage() {
                 <th className="sticky top-[33px] z-[8] border-l border-navy-200 !bg-white">Basic Salary</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">HRA</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">Conveyance</th>
-                <th className="sticky top-[33px] z-[8] !bg-white">Other Salary</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">Total</th>
                 <th className="sticky top-[33px] z-[8] border-l border-navy-200 !bg-white">Working Days</th>
                 <th className="sticky top-[33px] z-[8] !bg-white">Present Days</th>
@@ -994,7 +1006,6 @@ export default function SalarySheetsPage() {
                 <td>{formatCurrencyINR(totals.basic)}</td>
                 <td>{formatCurrencyINR(totals.hra)}</td>
                 <td>{formatCurrencyINR(totals.conveyance)}</td>
-                <td>{formatCurrencyINR(totals.otherSalary)}</td>
                 <td>{formatCurrencyINR(totals.rateOfPay)}</td>
                 {/* Attendance — day counts, not amounts */}
                 <td colSpan={7}></td>
@@ -1011,7 +1022,8 @@ export default function SalarySheetsPage() {
                 <td>{formatCurrencyINR(totals.advance)}</td>
                 {showCanteen && <td>{formatCurrencyINR(totals.canteen)}</td>}
                 <td>{formatCurrencyINR(totals.deductions)}</td>
-                {/* Net + Payment */}
+                {/* Other Amount + Net + Payment */}
+                <td>{formatCurrencyINR(totals.otherAmount)}</td>
                 <td>{formatCurrencyINR(totals.net)}</td>
                 <td>{formatCurrencyINR(totals.cash)}</td>
                 <td>{formatCurrencyINR(totals.cheque)}</td>

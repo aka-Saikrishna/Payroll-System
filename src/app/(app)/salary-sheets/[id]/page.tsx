@@ -67,17 +67,8 @@ export default function SalarySheetDetailPage() {
   const canteenCharges = Number(canteenInput) || 0;
   const otDays = Number(otDaysInput) || 0;
   const otherAmount = Number(otherAmountInput) || 0;
-  const otAmountPreview = (() => {
-    const raw = otDays * Number(r.dailyRate);
-    const remainder = ((Math.round(raw) % 10) + 10) % 10;
-    return remainder < 5 ? Math.round(raw) - remainder : Math.round(raw) + (10 - remainder);
-  })();
-  const proratedOther = r.workingDays > 0
-    ? Math.round((otherAmount / r.workingDays) * r.payableDays * 100) / 100
-    : otherAmount;
-  const displayTotalSalary = Number(r.monthlySalary) + otherAmount;
-  const displayAbsenceDeduction = Number(r.absenceDeduction) + (otherAmount - proratedOther);
-  const displaySalaryAfterAbsence = Number(r.salaryAfterAbsence) + proratedOther;
+  // Whole rupees, matching computeOvertimeAmount in the payroll engine.
+  const otAmountPreview = Math.round(otDays * Number(r.dailyRate));
   const isExtrasDirty = canteenCharges !== Number(r.canteenCharges) || otDays !== Number(r.otDays) || otherAmount !== Number(r.otherAmount);
 
   function handleToggleSplit(checked: boolean) {
@@ -116,7 +107,7 @@ export default function SalarySheetDetailPage() {
       });
       const resData = await res.json();
       if (!res.ok) {
-        setExtrasError(resData.error || "Unable to save Canteen Charges / OT Days");
+        setExtrasError(resData.error || "Unable to save Canteen Charges / OT Days / Other Amount");
         return;
       }
       queryClient.invalidateQueries({ queryKey: ["payroll-record", params.id] });
@@ -159,20 +150,9 @@ export default function SalarySheetDetailPage() {
             <Row label="Basic Salary" value={<CurrencyDisplay value={r.basicSalary} />} />
             <Row label="HRA" value={<CurrencyDisplay value={r.hra} />} />
             <Row label="Conveyance" value={<CurrencyDisplay value={r.conveyance} />} />
-            <div className="flex items-center justify-between py-1.5 text-navy-700">
-              <span className="text-sm">Other Salary</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                className="input py-0.5 px-1.5 text-sm text-right w-28"
-                value={otherAmountInput}
-                disabled={isFinalized}
-                onChange={(e) => setOtherAmountInput(e.target.value)}
-              />
-            </div>
-            <Row label="Total Salary" value={<CurrencyDisplay value={displayTotalSalary} />} emphasis />
-            <Row label="Absence Deduction" value={<CurrencyDisplay value={displayAbsenceDeduction} />} />
-            <Row label="Salary After Absence" value={<CurrencyDisplay value={displaySalaryAfterAbsence} />} />
+            <Row label="Total Salary" value={<CurrencyDisplay value={r.monthlySalary} />} emphasis />
+            <Row label="Absence Deduction" value={<CurrencyDisplay value={r.absenceDeduction} />} />
+            <Row label="Salary After Absence" value={<CurrencyDisplay value={r.salaryAfterAbsence} />} />
             <Row label="Full Attendance Bonus" value={<CurrencyDisplay value={r.bonus} />} />
             <Row label="OT / Late Hours Amount" value={<CurrencyDisplay value={r.otAmount} />} />
             <Row label="Total Earnings" value={<CurrencyDisplay value={r.totalEarnings} />} emphasis />
@@ -193,6 +173,23 @@ export default function SalarySheetDetailPage() {
             </div>
           </div>
           <Row label="Total Deductions" value={<CurrencyDisplay value={totalDeductions} />} emphasis />
+        </div>
+
+        <div className="mt-5 pt-4 border-t border-navy-100 flex items-center justify-between text-navy-700">
+          <div>
+            <div className="text-sm">Other Amount (+/−)</div>
+            <div className="text-xs text-navy-500">
+              Added to the net salary. Enter a minus figure to deduct, then click Save Extras below.
+            </div>
+          </div>
+          <input
+            type="text"
+            aria-label="Other Amount"
+            className="input py-0.5 px-1.5 text-sm text-right w-28"
+            value={otherAmountInput}
+            disabled={isFinalized}
+            onChange={(e) => setOtherAmountInput(e.target.value)}
+          />
         </div>
 
         <div className="mt-5 pt-4 border-t-2 border-navy-800 flex items-center justify-between">
@@ -229,7 +226,7 @@ export default function SalarySheetDetailPage() {
           </div>
           <p className="text-xs text-navy-500 mt-2">
             Daily rate: {formatCurrencyINR(r.dailyRate)} · OT Amount ({otDays} × {formatCurrencyINR(r.dailyRate)}, rounded
-            to the nearest ₹10): <span className="font-semibold text-navy-700">{formatCurrencyINR(otAmountPreview)}</span>
+            to the nearest ₹1): <span className="font-semibold text-navy-700">{formatCurrencyINR(otAmountPreview)}</span>
           </p>
           {isFinalized ? (
             <p className="text-xs text-navy-400 mt-2">Payroll is finalized — reopen it to edit extras.</p>

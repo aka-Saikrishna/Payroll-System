@@ -29,19 +29,6 @@ export function round0(n: number): number {
   return Math.round(n);
 }
 
-/**
- * Rounds to the nearest 10 rupees, used for Net Salary — the figure actually
- * handed over. It always ends in a zero so the payout can be made without
- * counting out odd rupees.
- *
- * Only the net is rounded this way. Everything feeding it stays in whole
- * rupees, so the register still reconciles and the gap between this and the
- * unrounded net is exactly what the rounding moved.
- */
-export function round10(n: number): number {
-  return Math.round(n / 10) * 10;
-}
-
 // ------------------------------------------------------------------
 // Attendance-derived fields (per employee)
 // ------------------------------------------------------------------
@@ -253,19 +240,19 @@ export function computeOvertimeAmount(otDays: number, dailyRate: number): number
 }
 
 /**
- * Other Salary is entered as a monthly figure and earned pro rata like the
- * salary itself — the full amount for a full month, reduced by unprotected
- * absences. The raw monthly figure is what gets stored; this is what is
- * actually paid, so anything reporting earnings must use this, not the raw
- * value, or the register will not add up.
+ * Net Salary = earnings - Total Deductions + Other Amount, to the nearest whole
+ * rupee: 50 paise or more goes up, less than 50 paise goes down.
+ *
+ * Pass earnings before their own whole-rupee rounding, so the net is rounded
+ * once, from the exact figure, and not from an already rounded one.
+ *
+ * Other Amount is a signed adjustment applied to the net, as in the Register
+ * of Wages: positive is added, negative is deducted. It is paid exactly as
+ * entered (never pro-rated by attendance) and is not part of gross salary or
+ * Total Earnings, so it cannot affect PF, ESI or PT.
  */
-export function computeProratedOtherAmount(
-  otherAmount: number,
-  workingDays: number,
-  payableDays: number
-): number {
-  if (workingDays <= 0) return round2(otherAmount);
-  return round2((otherAmount / workingDays) * payableDays);
+export function computeNetSalary(exactEarnings: number, totalDeductions: number, otherAmount: number): number {
+  return round0(round2(exactEarnings - totalDeductions + otherAmount));
 }
 
 // ------------------------------------------------------------------
@@ -281,6 +268,7 @@ export interface EmployeePayrollInput {
   advanceAmount: number;
   canteenCharges: number;
   otDays: number;
+  /** Signed adjustment to the net: positive adds, negative deducts. */
   otherAmount: number;
   paidLeaveApplicable: boolean;
   pfApplicable: boolean;
@@ -311,7 +299,6 @@ export interface EmployeePayrollResult {
   dailyRate: number;
   otDays: number;
   otAmount: number;
-  otherAmount: number;
   totalEarnings: number;
 
   esi: number;
@@ -321,6 +308,7 @@ export interface EmployeePayrollResult {
   canteenCharges: number;
   totalDeductions: number;
 
+  otherAmount: number;
   netSalary: number;
 }
 
@@ -328,7 +316,6 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
   if (input.advanceAmount < 0) throw new PayrollValidationError("Advance cannot be negative");
   if (input.canteenCharges < 0) throw new PayrollValidationError("Canteen charges cannot be negative");
   if (input.otDays < 0) throw new PayrollValidationError("OT days cannot be negative");
-  if (input.otherAmount < 0) throw new PayrollValidationError("Other amount cannot be negative");
 
   const { paidLeave, paidLeaveUsed, deductibleAbsentDays, payableDays } = computeAttendanceDerivedFields({
     workingDays: input.workingDays,
@@ -355,8 +342,8 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
   const dailyRate = computeDailyRate(input.monthlySalary, input.workingDays);
   const otAmount = computeOvertimeAmount(input.otDays, dailyRate);
 
-  const otherAmount = computeProratedOtherAmount(input.otherAmount, input.workingDays, payableDays);
-  const totalEarnings = round0(salaryAfterAbsence + bonus + otAmount + otherAmount);
+  const exactEarnings = salaryAfterAbsence + bonus + otAmount;
+  const totalEarnings = round0(exactEarnings);
 
   // PF is levied on Basic Salary prorated by payable days (see computePf).
   // ESI is levied on Salary After Absence — the Rate of Pay after the
@@ -372,7 +359,8 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
   const canteenCharges = round2(input.canteenCharges);
 
   const totalDeductions = round2(esi + pf + pt + advance + canteenCharges);
-  const netSalary = round10(totalEarnings - totalDeductions);
+  const otherAmount = round2(input.otherAmount);
+  const netSalary = computeNetSalary(exactEarnings, totalDeductions, otherAmount);
 
   return {
     workingDays: input.workingDays,
@@ -389,7 +377,6 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
     dailyRate,
     otDays: input.otDays,
     otAmount,
-    otherAmount,
     totalEarnings,
     esi,
     pf,
@@ -397,6 +384,7 @@ export function calculateEmployeePayroll(input: EmployeePayrollInput): EmployeeP
     advance,
     canteenCharges,
     totalDeductions,
+    otherAmount,
     netSalary,
   };
 }

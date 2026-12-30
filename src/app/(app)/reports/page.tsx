@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PeriodPicker } from "@/components/ui/PeriodPicker";
+import { PaymentDateInput } from "@/components/ui/PaymentDateInput";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DownloadIcon } from "@/components/icons";
 import { useCompany } from "@/lib/hooks/useCompany";
@@ -30,6 +31,7 @@ export default function ReportsPage() {
   const [year, setYear] = useState(defaultYear);
   const [month, setMonth] = useState(defaultMonth);
   const [reportType, setReportType] = useState<ReportType>("salary");
+  const [paymentDate, setPaymentDate] = useState("");
   const [search, setSearch] = useState("");
 
   const { data: periodData } = useQuery({
@@ -77,15 +79,20 @@ export default function ReportsPage() {
   return (
     <div className="flex flex-col h-full gap-4">
       <div className="shrink-0 flex items-center justify-between flex-wrap gap-3">
-        <PeriodPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
+        <PeriodPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); setPaymentDate(""); }} />
         {periodId && (
-          <a
-            href={`/api/export/payroll/excel?periodId=${periodId}&company=${company.code}`}
-            className="btn-secondary"
-            download
-          >
-            <DownloadIcon /> Export Excel
-          </a>
+          <div className="flex items-center flex-wrap gap-2">
+            <PaymentDateInput value={paymentDate} onChange={setPaymentDate} />
+            <a
+              href={`/api/export/payroll/excel?periodId=${periodId}&company=${company.code}${
+                paymentDate ? `&paymentDate=${paymentDate}` : ""
+              }`}
+              className="btn-secondary"
+              download
+            >
+              <DownloadIcon /> Export Excel
+            </a>
+          </div>
         )}
       </div>
 

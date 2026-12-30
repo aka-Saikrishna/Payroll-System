@@ -6,9 +6,8 @@ import {
   calculateEmployeePayroll,
   computePresentDaysFromAbsences,
   computeOvertimeAmount,
-  computeProratedOtherAmount,
+  computeNetSalary,
   round0,
-  round10,
 } from "./engine";
 import { writeAuditLog } from "@/lib/audit";
 import { ApiError } from "@/lib/api-helpers";
@@ -310,7 +309,6 @@ export async function recalculateSingleEmployeePayroll(payrollPeriodId: string, 
     monthlySalary: employee.salaryConfig.monthlySalary,
   };
 
-  const rawOtherAmount = existing ? toNum(existing.otherAmount) : 0;
   const record = await prisma.payrollRecord.upsert({
     where: { payrollPeriodId_employeeId: { payrollPeriodId, employeeId } },
     create: {
@@ -318,7 +316,6 @@ export async function recalculateSingleEmployeePayroll(payrollPeriodId: string, 
       employeeId,
       ...salarySnapshot,
       ...result,
-      otherAmount: rawOtherAmount,
       cashAmount,
       chequeAmount,
       appliedPfRateId: ruleSet.pfRule?.id ?? null,
@@ -329,7 +326,6 @@ export async function recalculateSingleEmployeePayroll(payrollPeriodId: string, 
     update: {
       ...salarySnapshot,
       ...result,
-      otherAmount: rawOtherAmount,
       cashAmount,
       chequeAmount,
       appliedPfRateId: ruleSet.pfRule?.id ?? null,
@@ -350,7 +346,8 @@ export async function recalculateSingleEmployeePayroll(payrollPeriodId: string, 
 }
 
 /**
- * Edits the manually-entered Canteen Charges and OT Days on an already
+ * Edits the manually-entered Canteen Charges, OT Days and Other Amount (a
+ * signed adjustment to the net) on an already
  * generated payroll record, recomputing OT Amount / Total Earnings / Total
  * Deductions / Net Salary (and re-clamping the cash/cheque split) without
  * needing to reload attendance or rules, since none of those changed.
@@ -362,7 +359,6 @@ export async function updatePayrollExtras(
 ) {
   if (extras.canteenCharges < 0) throw new ApiError(400, "Canteen charges cannot be negative");
   if (extras.otDays < 0) throw new ApiError(400, "OT days cannot be negative");
-  if (extras.otherAmount < 0) throw new ApiError(400, "Other amount cannot be negative");
 
   const record = await prisma.payrollRecord.findUnique({
     where: { id: payrollRecordId },
@@ -374,16 +370,15 @@ export async function updatePayrollExtras(
   }
 
   const otAmount = computeOvertimeAmount(extras.otDays, toNum(record.dailyRate));
-  const workingDays = record.workingDays;
-  const payableDays = record.payableDays;
-  const otherAmount = computeProratedOtherAmount(extras.otherAmount, workingDays, payableDays);
+  const otherAmount = round2(extras.otherAmount);
   // Bonus is rule-awarded, never edited here — carry the stored value through.
   const bonus = toNum(record.bonus);
-  const totalEarnings = round0(toNum(record.salaryAfterAbsence) + bonus + otAmount + otherAmount);
+  const exactEarnings = toNum(record.salaryAfterAbsence) + bonus + otAmount;
+  const totalEarnings = round0(exactEarnings);
   const totalDeductions = round2(
     toNum(record.esi) + toNum(record.pf) + toNum(record.pt) + toNum(record.advance) + extras.canteenCharges
   );
-  const netSalary = round10(totalEarnings - totalDeductions);
+  const netSalary = computeNetSalary(exactEarnings, totalDeductions, otherAmount);
   const { cashAmount, chequeAmount } = computePaymentSplit(netSalary, toNum(record.chequeAmount));
 
   const updated = await prisma.payrollRecord.update({
@@ -391,7 +386,7 @@ export async function updatePayrollExtras(
     data: {
       otDays: extras.otDays,
       otAmount,
-      otherAmount: extras.otherAmount,
+      otherAmount,
       canteenCharges: extras.canteenCharges,
       totalEarnings,
       totalDeductions,
@@ -552,9 +547,6 @@ export async function toggleBonusForPeriod(
           hra: salaryConfig.hra,
           conveyance: salaryConfig.conveyance,
           monthlySalary: salaryConfig.monthlySalary,
-          // The database keeps Other Salary as the raw monthly input; the
-          // engine's result carries its attendance-prorated paid amount.
-          otherAmount: record.otherAmount,
           cashAmount,
           chequeAmount,
           appliedPfRateId: ruleSet.pfRule?.id ?? null,
